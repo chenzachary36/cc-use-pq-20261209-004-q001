@@ -15,7 +15,7 @@ function affected(comparison) {
     item.records.length ? ' · 已用于正式处置 ' + item.records.map(version).join('、') : '')));
 }
 
-export async function attachComparison(context, program, id, records, target) {
+export async function attachComparison(context, program, id, segment, records, target) {
   const choices = records.map(record => ({ id: record.rev, label: version(record.rev) }));
   const left = select('对照原版', choices);
   const right = select('对照新版', choices);
@@ -27,6 +27,7 @@ export async function attachComparison(context, program, id, records, target) {
     show.disabled = true;
     try {
       const query = new URLSearchParams({ left: left.value, right: right.value });
+      if (segment !== undefined) query.set('segment', segment);
       const result = await context.request(endpoint + '/compare?' + query);
       if (!context.active() || !target.isConnected) return;
       output.replaceChildren(
@@ -44,11 +45,13 @@ export async function attachComparison(context, program, id, records, target) {
 }
 
 export async function showContext(context, program, marker, target) {
-  const endpoint = '/api/programs/' + program + '/captions/' + marker.id + '/context?rev=' + marker.rev;
+  const query = new URLSearchParams({ rev: marker.rev });
+  if (marker.segment !== undefined) query.set('segment', marker.segment);
+  const endpoint = '/api/programs/' + program + '/captions/' + marker.id + '/context?' + query;
   const result = await context.request(endpoint);
   if (!context.active() || !target.isConnected) return;
   target.replaceChildren(
-    note('锚点使用所选版本，相邻片段来自当前时间线'),
+    note('锚点使用所选版本，相邻片段来自同一分段的当前时间线'),
     result.preceding ? marked(result.preceding) : note('没有上文'),
     marked(result.anchor),
     result.following ? marked(result.following) : note('没有下文'),

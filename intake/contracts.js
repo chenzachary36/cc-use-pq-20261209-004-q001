@@ -35,12 +35,38 @@ export const outcomes = [
 ];
 
 const compactId = /^[a-z][a-z0-9-]{0,31}$/;
+const segmentIdPattern = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
+export const defaultSegment = 'main';
 
 export function identify(raw, kind = '标识') {
   if (typeof raw !== 'string' || !compactId.test(raw)) {
     throw invalid('identifier', kind + '须使用小写字母、数字或短横线');
   }
   return raw;
+}
+
+export function segmentId(raw) {
+  if (typeof raw === 'number') {
+    return String(integer(raw, '分段', 1, Number.MAX_SAFE_INTEGER));
+  }
+  if (typeof raw !== 'string' || !segmentIdPattern.test(raw)) {
+    throw invalid('identifier', '分段标识须使用小写字母、数字或短横线');
+  }
+  return raw;
+}
+
+export function segmentTitle(value) {
+  if (value === undefined || value === null || value === '') return null;
+  return text(value, '分段名称', 80);
+}
+
+export function segmentOf(record) {
+  return record?.segment === undefined ? defaultSegment : record.segment;
+}
+
+export function captionKey(segment, id) {
+  return segment + '\u0000' + id;
 }
 
 function lookup(items, id, code, label) {

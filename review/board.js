@@ -1,6 +1,9 @@
-import { compareVersions, contextFor } from './receipt.js';
+import { compareVersions, contextFor, staleMarkers } from './receipt.js';
 import { acceptCaptions, currentCaption, listing, readVersions } from '../intake/captions.js';
-import { absent, batchOf, conflict, identify, invalid, outcomeOf, programOf, reviewerOf, revision, text, topicOf } from '../intake/contracts.js';
+import {
+  absent, batchOf, conflict, defaultSegment, identify, invalid, outcomeOf, programOf,
+  reviewerOf, revision, segmentId, text, topicOf,
+} from '../intake/contracts.js';
 
 const copy = value => structuredClone(value);
 
@@ -8,13 +11,6 @@ function recordOf(state, id) {
   const found = state.cases.find(item => item.id === id);
   if (!found) throw absent('case', '没有找到该案卷');
   return found;
-}
-
-function staleMarkers(state, record) {
-  return record.evidence.flatMap(marker => {
-    const current = currentCaption(state, record.program, marker.id);
-    return current.rev === marker.rev ? [] : [{ id: marker.id, pinned: marker.rev, current: current.rev }];
-  });
 }
 
 function projection(state, record) {
@@ -42,17 +38,21 @@ function relevantPhase(record, phase) {
 
 function chooseEvidence(state, record, choice) {
   if (!Array.isArray(choice) || choice.length > 25) throw invalid('evidence', '最多选择 25 条片段作为证据');
-  const ids = new Set();
+  const keys = new Set();
   return choice.map(marker => {
     const id = identify(marker?.id, '证据片段');
-    if (ids.has(id)) throw invalid('evidence', '同一片段不可重复');
-    ids.add(id);
+    const segment = segmentId(marker?.segment ?? defaultSegment);
+    const key = segment + '\u0000' + id;
+    if (keys.has(key)) throw invalid('evidence', '同一片段不可重复');
+    keys.add(key);
     const rev = revision(marker.rev);
-    const candidate = currentCaption(state, record.program, id);
+    const candidate = currentCaption(state, record.program, id, segment);
     if (candidate.rev !== rev) {
-      throw conflict('caption-moved', '片段已有新版，请核对后选择', { id, current: candidate.rev });
+      throw conflict('caption-moved', '片段已有新版，请核对后选择', {
+        id, current: candidate.rev, ...(segment === defaultSegment ? {} : { segment }),
+      });
     }
-    return copy(candidate);
+    return copy(segment === defaultSegment ? candidate : { ...candidate, segment });
   });
 }
 
@@ -96,16 +96,16 @@ export class Board {
     return this.archive.query(state => listing(state, program, filter));
   }
 
-  versions(program, id) {
-    return this.archive.query(state => readVersions(state, program, id));
+  versions(program, id, segment) {
+    return this.archive.query(state => readVersions(state, program, id, segment));
   }
 
-  compare(program, id, left, right) {
-    return this.archive.query(state => compareVersions(state, program, id, left, right));
+  compare(program, id, left, right, segment) {
+    return this.archive.query(state => compareVersions(state, program, id, left, right, segment));
   }
 
-  context(program, id, rev) {
-    return this.archive.query(state => contextFor(state, program, id, rev));
+  context(program, id, rev, segment) {
+    return this.archive.query(state => contextFor(state, program, id, rev, segment));
   }
 
   ingest(program, body) {

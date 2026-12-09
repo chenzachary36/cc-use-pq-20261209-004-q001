@@ -1,4 +1,6 @@
-import { actions, button, controls, details, el, label, marked, note, select, version } from './controls.js';
+import {
+  actions, button, controls, details, el, label, marked, note, select, version,
+} from './controls.js';
 import { buildTimeline } from './timeline.js';
 
 const pathOf = id => '/api/cases/' + id;
@@ -42,12 +44,23 @@ function actionForm(context, record, action, title, fieldName) {
 function evidenceCards(record) {
   const articles = record.evidence.map(item => {
     const block = marked(item);
-    const stale = record.stale.find(marker => marker.id === item.id);
+    const take = item.segment;
+    const stale = record.stale.find(marker =>
+      marker.id === item.id && (marker.segment ?? undefined) === take);
     if (stale) block.append(note('此证据已更新至 ' + version(stale.current), 'alert'));
     return block;
   });
   return el('section', { class: 'paper' }, el('h2', {}, '当前证据'),
     articles.length ? articles : note('尚未选择证据'));
+}
+
+function pendingReview(record) {
+  if (!record.stale.length) return null;
+  return el('section', { class: 'paper' }, el('h2', {}, '待重核证据'),
+    note('以下已确认的证据在该分段出现了新版，需要重新核对并再次保存；其他分段或其他案卷不受影响。', 'alert'),
+    el('ul', {}, record.stale.map(marker => el('li', {},
+      (marker.segment === undefined ? '' : '分段 ' + marker.segment + ' · ') +
+      marker.id + ' · 已确认 ' + version(marker.pinned) + ' · 当前 ' + version(marker.current)))));
 }
 
 async function showRecord(context) {
@@ -58,7 +71,9 @@ async function showRecord(context) {
   const isOpen = record.phase === 'open';
   const canEdit = isOwner && isOpen;
   const output = el('div', {});
-  const choices = { used: record.evidence.map(({ id, rev }) => ({ id, rev })) };
+  const choices = { used: record.evidence.map(({ id, rev, segment }) => ({
+    id, rev, ...(segment === undefined ? {} : { segment }),
+  })) };
   const submit = controls('保存证据', async token => {
     await context.write(pathOf(record.id) + '/annotate', { base: record.rev, choice: choices.used }, token);
     if (context.active()) await context.open('case', record.id);
@@ -81,7 +96,7 @@ async function showRecord(context) {
     actions(button('返回队列', () => context.open('queue')), button('处置历史', () => context.open('archive', record.id)),
       button('刷新案卷', () => context.open('case', record.id))),
     note(isOpen ? '待复核' : '已结案'), note(record.note),
-    el('div', { class: 'work-grid' }, timeline, el('aside', {}, evidenceCards(record), operations)),
+    el('div', { class: 'work-grid' }, timeline, el('aside', {}, evidenceCards(record), pendingReview(record), operations)),
   );
 }
 

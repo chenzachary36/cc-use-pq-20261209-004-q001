@@ -180,3 +180,41 @@ test('旧凭证仍可下载，而且网页把夹具转录当文本处理', async
   assert.deepEqual(result, prior);
   assert.equal(result.decision.evidence[0].rev, 1);
 });
+
+test('重接后两段同名片段可分别签发凭证，且互不使对方的证据失效', async t => {
+  const { post, get } = await launch(t);
+  const resume = { id: 'description', segment: 'take-2', segmentLabel: '重接开场',
+    rev: 1, start: 5600, end: 9800, text: '重接段落中的说明。' };
+  await expect(await post('/api/programs/garden/captions', { request: 'http-take-two', items: [resume] }), 200);
+  const timeline = await expect(await get('/api/programs/garden/captions?from=0'), 200);
+  assert.deepEqual(timeline.segments.map(item => item.id), ['main', 'take-2']);
+  const scoped = await expect(await get('/api/programs/garden/captions?from=0&segment=take-2'), 200);
+  assert.deepEqual(scoped.items.map(item => [item.segment, item.id]), [['take-2', 'description']]);
+  const saved = await expect(await post('/api/cases/R1/annotate', {
+    actor: 'ming', request: 'http-two-segments', base: 1,
+    choice: [{ id: 'description', rev: 1 }, { id: 'description', segment: 'take-2', rev: 1 }],
+  }), 200);
+  assert.deepEqual(saved.record.evidence.map(item => [item.segment ?? 'main', item.rev]),
+    [['main', 1], ['take-2', 1]]);
+  const closed = await expect(await post('/api/cases/R1/decide', {
+    actor: 'ming', request: 'http-close-two', base: 2, outcome: 'hold', note: '两段同时暂停',
+  }), 200);
+  assert.equal(closed.record.decisions[0].evidence.length, 2);
+
+  const context = await expect(await get('/api/programs/garden/captions/description/context?rev=1&segment=take-2'), 200);
+  assert.equal(context.segment, 'take-2');
+  assert.equal(context.preceding, null);
+  const compare = await expect(await get('/api/programs/garden/captions/description/compare?left=1&right=1&segment=take-2'), 200);
+  assert.equal(compare.segment, 'take-2');
+  assert.deepEqual(compare.impacts, [{ id: 'R1', phase: 'closed', currentPin: 1, records: [3] }]);
+
+  await expect(await post('/api/programs/garden/captions', { request: 'http-take-main-revise', items: [
+    { id: 'description', rev: 2, start: 6800, end: 15400, text: '晚到的修订' },
+  ] }), 200);
+  const queued = await expect(await get('/api/cases/R1'), 200);
+  assert.deepEqual(queued.stale, [{ id: 'description', pinned: 1, current: 2 }]);
+  const prior = await expect(await get('/api/cases/R1/export?rev=3'), 200);
+  assert.deepEqual(prior.decision.evidence.map(item => [item.segment ?? 'main', item.id, item.rev, item.text]),
+    [['main', 'description', 1, '本段使用示范样品，相关来历仍待查证。'],
+      ['take-2', 'description', 1, '重接段落中的说明。']]);
+});

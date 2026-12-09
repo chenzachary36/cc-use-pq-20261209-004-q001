@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { acceptCaptions, currentCaption, listing, readVersions } from '../intake/captions.js';
 import { identify, integer, operationId, text, windowOf } from '../intake/contracts.js';
 import { emptyArchive } from '../review/archive.js';
-import { compareVersions, contextFor } from '../review/receipt.js';
+import { compareVersions, contextFor, staleMarkers } from '../review/receipt.js';
 
 const row = (id, rev, start, end, text = '合成说明') => ({ id, rev, start, end, text });
 const matches = code => error => error.code === code;
@@ -135,4 +135,102 @@ test('旧锚点保持其时刻，当前上下文允许观察重叠并区分首�
   assert.equal(latest.overlapsEarlier, false);
   assert.equal(latest.contextSource, 'current');
   assert.throws(() => contextFor(state, 'books', 'anchor', 2), matches('caption-version'));
+});
+
+const taken = (id, rev, start, end, segment, text = '合成说明') => ({
+  id, rev, start, end, text, segment,
+});
+
+test('重接后的分段从零附近独立计时，同名片段不会互相覆盖', () => {
+  const state = emptyArchive();
+  acceptCaptions(state, 'garden', [
+    row('intro', 1, 0, 6600),
+    taken('intro', 1, 200, 5400, 'take-2', '重接开场'),
+    taken('intro', 2, 200, 5300, 'take-2', '重接开场勘误'),
+    taken('note', 1, 5400, 9800, 'take-2', '重接说明'),
+  ]);
+  assert.deepEqual(readVersions(state, 'garden', 'intro').map(item => item.rev), [1]);
+  assert.deepEqual(readVersions(state, 'garden', 'intro', 'take-2').map(item => item.rev), [2, 1]);
+  assert.equal(currentCaption(state, 'garden', 'intro').text, '合成说明');
+  assert.equal(currentCaption(state, 'garden', 'intro', 'take-2').text, '重接开场勘误');
+  const view = listing(state, 'garden');
+  assert.deepEqual(view.segments.map(item => [item.id, item.count, item.label]),
+    [['main', 1, null], ['take-2', 2, null]]);
+  assert.deepEqual(view.items.map(item => [item.segment ?? 'main', item.id]),
+    [['main', 'intro'], ['take-2', 'intro'], ['take-2', 'note']]);
+  const scoped = listing(state, 'garden', { segment: 'take-2' });
+  assert.deepEqual(scoped.items.map(item => item.id), ['intro', 'note']);
+  assert.equal(scoped.count, 2);
+});
+
+test('同名片段跨段时默认主段，只有非主段重名才要求指定分段，分页游标按分段区分', () => {
+  const state = emptyArchive();
+  acceptCaptions(state, 'garden', [
+    row('intro', 1, 0, 6600),
+    taken('intro', 1, 200, 5400, 'take-2'),
+    taken('note', 1, 5400, 9800, 'take-2'),
+  ]);
+  assert.deepEqual(readVersions(state, 'garden', 'intro').map(item => item.rev), [1]);
+  assert.deepEqual(readVersions(state, 'garden', 'intro', 'take-2').map(item => item.rev), [1]);
+  const first = listing(state, 'garden', { limit: 1 });
+  assert.equal(first.next, 'main/intro');
+  const second = listing(state, 'garden', { limit: 1, after: first.next });
+  assert.equal(second.items[0].segment, 'take-2');
+  assert.equal(second.next, 'take-2/intro');
+  const third = listing(state, 'garden', { limit: 1, after: second.next });
+  assert.deepEqual(third.items.map(item => item.id), ['note']);
+  assert.throws(() => listing(state, 'garden', { segment: 'take-9' }), matches('segment'));
+
+  const resumedOnly = emptyArchive();
+  acceptCaptions(resumedOnly, 'garden', [
+    taken('shared', 1, 0, 1000, 'take-2'),
+    taken('shared', 1, 0, 1000, 'take-3'),
+  ]);
+  assert.throws(() => readVersions(resumedOnly, 'garden', 'shared'), matches('segment'));
+});
+
+test('修订只影响同段取证，旧凭证中的另一段证据保持有效', () => {
+  const state = emptyArchive();
+  const main = row('description', 1, 6800, 15300);
+  const resumed = taken('description', 1, 5600, 9800, 'take-2');
+  acceptCaptions(state, 'garden', [main, resumed]);
+  state.cases.push({
+    id: 'R1', program: 'garden', phase: 'closed',
+    evidence: [resumed, main],
+    decisions: [{ caseRev: 3, evidence: [resumed, main] }],
+  });
+  const record = state.cases[0];
+  const before = structuredClone(record.decisions[0]);
+  acceptCaptions(state, 'garden', [row('description', 2, 6800, 15400, '晚到修订')]);
+  assert.deepEqual(staleMarkers(state, record), [
+    { id: 'description', pinned: 1, current: 2 },
+  ]);
+  assert.deepEqual(record.decisions[0], before);
+  const comparison = compareVersions(state, 'garden', 'description', 1, 2);
+  assert.deepEqual(comparison.impacts, [
+    { id: 'R1', phase: 'closed', currentPin: 1, records: [3] },
+  ]);
+  assert.equal(comparison.positionChanged, true);
+  assert.equal(comparison.original.start, 6800);
+  assert.deepEqual(staleMarkers(state, record).filter(marker => marker.segment === 'take-2'), []);
+});
+
+test('旧锚点沿用原分段定位，不会跳到另一段同名片段', () => {
+  const state = emptyArchive();
+  acceptCaptions(state, 'garden', [
+    row('intro', 1, 0, 6600),
+    row('description', 1, 6800, 15300),
+    taken('intro', 1, 200, 5400, 'take-2'),
+    taken('description', 1, 5600, 9800, 'take-2'),
+  ]);
+  const first = contextFor(state, 'garden', 'description', 1);
+  assert.equal(first.segment, 'main');
+  assert.equal(first.preceding.id, 'intro');
+  assert.equal(first.preceding.start, 0);
+  assert.equal(first.preceding.segment, undefined);
+  assert.equal(first.following, null);
+  const second = contextFor(state, 'garden', 'description', 1, 'take-2');
+  assert.equal(second.segment, 'take-2');
+  assert.equal(second.preceding.id, 'intro');
+  assert.equal(second.preceding.start, 200);
 });

@@ -1,4 +1,4 @@
-import { outcomes, programs, staff, topics } from '../intake/contracts.js';
+import { outcomes, programs, segmentOf, staff, topics } from '../intake/contracts.js';
 
 const insist = (condition, label) => {
   if (!condition) throw Error('归档校验失败：' + label);
@@ -13,12 +13,17 @@ function verifyCaptions(state) {
     const items = state.captions?.[program.id];
     insist(Array.isArray(items), '缺少节目转录');
     for (const item of items) {
-      const key = program.id + '/' + item.id;
+      const segment = segmentOf(item);
+      const key = program.id + '/' + segment + '/' + item.id;
       insist(typeof item.id === 'string' && !index.has(key), '片段标识重复');
+      insist(typeof segment === 'string' && segment.length > 0, '分段标识非法');
+      insist(item.segmentLabel === undefined || (typeof item.segmentLabel === 'string' && item.segmentLabel.length > 0),
+        '分段名称非法');
       insist(Array.isArray(item.versions) && item.versions.length, '缺少转录版本');
       let previous = 0;
       for (const entry of item.versions) {
         insist(entry.id === item.id && Number.isInteger(entry.rev) && entry.rev > previous, '转录版本乱序');
+        insist(segmentOf(entry) === segment, '转录版本分段不符');
         insist(Number.isInteger(entry.start) && Number.isInteger(entry.end) && entry.start >= 0 && entry.start < entry.end &&
           typeof entry.text === 'string' && entry.text.length > 0, '片段边界或内容非法');
         previous = entry.rev;
@@ -33,9 +38,11 @@ function verifyEvidence(index, record, evidence, label) {
   insist(Array.isArray(evidence), label);
   const seen = new Set();
   for (const marker of evidence) {
-    const versions = index.get(record.program + '/' + marker.id) ?? [];
-    insist(!seen.has(marker.id) && versions.some(item => same(item, marker)), label);
-    seen.add(marker.id);
+    const segment = segmentOf(marker);
+    const key = record.program + '/' + segment + '/' + marker.id;
+    const versions = index.get(key) ?? [];
+    insist(!seen.has(key) && versions.some(item => same(item, marker)), label);
+    seen.add(key);
   }
 }
 
@@ -46,6 +53,11 @@ function verifyCase(record, index, nextCase) {
     record.events.length === record.rev && record.events[0].type === 'open' &&
     Array.isArray(record.decisions), '案卷版本不连贯');
   verifyEvidence(index, record, record.evidence, '当前证据无法找回');
+  for (const marker of record.evidence) {
+    if (marker.segment !== undefined) {
+      insist(typeof marker.segment === 'string' && marker.segment.length > 0, '证据分段标识非法');
+    }
+  }
   let phase = 'open';
   let decisionIndex = 0;
   for (const [i, event] of record.events.entries()) {

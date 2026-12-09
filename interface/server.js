@@ -93,22 +93,24 @@ async function handleProgram(board, request, response, url, program, id, action)
     return json(response, 200, received);
   }
   check(request, response, 'GET');
+  const segment = parameter(url, 'segment', undefined);
   if (action === 'compare') {
     const left = numeric(url, 'left', 0, 1, Number.MAX_SAFE_INTEGER);
     const right = numeric(url, 'right', 0, 1, Number.MAX_SAFE_INTEGER);
     if (!left || !right) throw invalid('number', '请选择两个转录版本');
-    return json(response, 200, board.compare(program, id, left, right));
+    return json(response, 200, board.compare(program, id, left, right, segment));
   }
   if (action === 'context') {
     const rev = numeric(url, 'rev', 0, 1, Number.MAX_SAFE_INTEGER);
     if (!rev) throw invalid('number', '请选择锚点版本');
-    return json(response, 200, board.context(program, id, rev));
+    return json(response, 200, board.context(program, id, rev, segment));
   }
-  if (id) return json(response, 200, board.versions(program, id));
+  if (id) return json(response, 200, board.versions(program, id, segment));
   return json(response, 200, board.captions(program, {
     from: numeric(url, 'from', 0, 0, 86400000),
     limit: numeric(url, 'limit', 80, 1, 100),
     after: parameter(url, 'after', null),
+    segment: segment ?? null,
   }));
 }
 

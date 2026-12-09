@@ -25,6 +25,14 @@ export function details(title, message) {
 
 export const version = value => 'v' + value;
 export const timecode = time => (time / 1000).toFixed(3) + ' 秒';
+export const captionName = item => item.segment === undefined ? item.id : item.segment + '/' + item.id;
+
+export const marked = item => el('article', { class: 'caption' },
+  el('div', { class: 'caption-label' },
+    (item.segment === undefined ? '' : '分段 ' + item.segment + ' · ') +
+    item.id + ' · ' + version(item.rev) + ' · ' + timecode(item.start) + '–' + timecode(item.end)),
+  el('p', {}, item.text),
+);
 
 export function table(headers, entries) {
   return el('div', { class: 'scroll' }, el('table', {},
@@ -46,11 +54,4 @@ export function controls(text, callback, output) {
     }
   }, 'primary');
   return { action, renew: () => { token = crypto.randomUUID(); } };
-}
-
-export function marked(item) {
-  return el('article', { class: 'caption' },
-    el('div', { class: 'caption-label' }, item.id + ' · ' + version(item.rev) + ' · ' + timecode(item.start) + '–' + timecode(item.end)),
-    el('p', {}, item.text),
-  );
 }
